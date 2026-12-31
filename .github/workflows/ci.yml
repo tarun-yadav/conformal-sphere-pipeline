@@ -1,0 +1,81 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main, 'release/**']
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ["3.10", "3.11", "3.12"]
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Install
+        run: python -m pip install -e ".[dev]"
+      - name: Check Python source
+        run: |
+          ruff check sphere_mapping_pipeline tests tools
+          ruff format --check sphere_mapping_pipeline tests tools
+      - name: Test
+        run: python -m pytest tests -q
+      - name: CLI help
+        run: |
+          sphere-map map --help
+      - name: Build and verify package contents
+        run: |
+          echo '{}' > sphere_mapping_pipeline/configs/unrelated.yaml
+          python -m build
+          python - <<'PY'
+          from pathlib import Path
+          import tarfile, zipfile
+          with tarfile.open(next(Path('dist').glob('*.tar.gz'))) as archive:
+              assert not any('/unrelated.' in name for name in archive.getnames())
+          with zipfile.ZipFile(next(Path('dist').glob('*.whl'))) as wheel:
+              assert 'sphere_mapping_pipeline/configs/annular_atlas.yaml' in wheel.namelist()
+              assert not any('/unrelated.' in name for name in wheel.namelist())
+          PY
+      - name: Exercise the installed command outside the checkout
+        run: |
+          python -m venv "$RUNNER_TEMP/wheel"
+          source "$RUNNER_TEMP/wheel/bin/activate"
+          python -m pip install dist/*.whl
+          python -m pip check
+          cd "$RUNNER_TEMP"
+          python "$GITHUB_WORKSPACE/tools/verify_install.py"
+          python -c 'import trimesh; trimesh.creation.icosphere(subdivisions=1).export("mesh.stl")'
+          sphere-map map mesh.stl --out mapped.npz
+          python - <<'PY'
+          import json, numpy as np
+          with open("mapped.json") as f:
+              manifest = json.load(f)
+          assert manifest["topology"] == "closed"
+          with np.load(manifest["npz"]) as data:
+              assert data["native_faces"].shape == (80, 3)
+              np.testing.assert_allclose(np.linalg.norm(data["sphere_vertices"], axis=1), 1)
+          PY
+
+  source-safety:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          fetch-depth: 0
+      - name: Source and history policy
+        run: python3 tools/check_source.py --history
+      - name: Secret scan (pinned release, verified checksum)
+        env:
+          GITLEAKS_SHA256: "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb"
+        run: |
+          curl -fsSL https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz -o "$RUNNER_TEMP/gitleaks.tar.gz"
+          echo "$GITLEAKS_SHA256  $RUNNER_TEMP/gitleaks.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/gitleaks.tar.gz" -C "$RUNNER_TEMP" gitleaks
+          "$RUNNER_TEMP/gitleaks" git --log-opts="--all --full-history" --redact=100 --ignore-gitleaks-allow --no-banner

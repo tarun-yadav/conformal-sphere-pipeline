@@ -1,0 +1,11 @@
+#!/bin/sh
+set -eu
+cd "$(git rev-parse --show-toplevel)"
+# Git may send a detached commit that no local branch reaches.
+set --
+while read -r local_ref local_oid remote_ref remote_oid; do
+    [ "$local_ref" = "(delete)" ] || set -- "$@" "$local_oid"
+done
+python3 tools/check_source.py --history "$@"
+command -v gitleaks >/dev/null || { echo "Install Gitleaks before publishing (see README)." >&2; exit 1; }
+gitleaks git --log-opts="--all --full-history $*" --redact=100 --ignore-gitleaks-allow --no-banner

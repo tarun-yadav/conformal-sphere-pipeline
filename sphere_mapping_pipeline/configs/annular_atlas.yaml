@@ -1,0 +1,17 @@
+schema_version: annular-atlas-config-v1
+
+map:
+  compute_uniformization_sensitivity: true
+  force_rational_floater_fallback: false
+  max_rational_floater_iterations: null
+
+geometry:
+  minimum_vertex_disjoint_face_clearance: 0.0
+  compute_exact_vertex_disjoint_face_minimum: false
+
+thresholds:
+  min_normalized_signed_face_jacobian: 1.0e-10
+  max_paired_seam_phase_error_rad: 1.0e-6
+  max_relative_metric_area_mismatch: 1.0e-8
+  max_reconstruction_error_diameter_fraction: 1.0e-10
+  max_relative_modulus_change: 0.01
